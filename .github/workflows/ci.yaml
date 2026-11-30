@@ -204,7 +204,8 @@ jobs:
     - name: Install asdf along with Elixir
       run: |
         wget https://github.com/asdf-vm/asdf/releases/download/v0.18.0/asdf-v0.18.0-linux-amd64.tar.gz
-        tar xf asdf-v*-linux-amd64.tar.gz
+        echo '4d3007070166cb0a652af26c3f0462b021e04cb26c4ab13894d13689da89f5b8  asdf-v0.18.0-linux-amd64.tar.gz' | sha256sum -c
+        tar xf asdf-v0.18.0-linux-amd64.tar.gz
         ./asdf plugin add elixir
         ./asdf install elixir 1.18.4-otp-27
         ./asdf set elixir 1.18.4-otp-27
