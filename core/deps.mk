@@ -1313,7 +1313,7 @@ $(ERLANG_MK_TMP)/dep_built/hex_core: | $(ERLANG_MK_TMP)
 	$(verbose) $(call maybe_flock,$(ERLANG_MK_TMP)/hex_core.lock,\
 		if [ ! -e $(ERLANG_MK_TMP)/dep_built/hex_core ]; then \
 			$(MAKE) $(DEPS_DIR)/hex_core; \
-			$(MAKE) -C $(DEPS_DIR)/hex_core IS_DEP=1 DEPS= BUILD_DEPS=; \
+			$(MAKE) -C $(DEPS_DIR)/hex_core IS_DEP=1 DEPS= BUILD_DEPS= ALL_APPS_DIRS=; \
 			mkdir -p $(ERLANG_MK_TMP)/dep_built; \
 			touch $(ERLANG_MK_TMP)/dep_built/hex_core; \
 		fi)
