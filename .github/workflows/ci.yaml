@@ -137,7 +137,7 @@ jobs:
           diffutils
           curl
           perl
-          mingw-w64-x86_64-7zip
+          p7zip
           unzip
 
     - name: Install GNU Make (macOS)
