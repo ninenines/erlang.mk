@@ -301,6 +301,7 @@ define dep_autopatch_for_rebar3
 	$(call erlang,$(call dep_autopatch_appsrc.erl,$1)); \
 	if [ -f $(DEPS_DIR)/$1/rebar -o -f $(DEPS_DIR)/$1/rebar.config -o -f $(DEPS_DIR)/$1/rebar.config.script -o -f $(DEPS_DIR)/$1/rebar.lock ]; then \
 		$(call dep_autopatch_fetch_rebar); \
+		$(if $(filter-out hex_core,$1),$(MAKE) --no-print-directory $(ERLANG_MK_TMP)/dep_built/hex_core;) \
 		$(call dep_autopatch_rebar,$1); \
 	else \
 		$(call dep_autopatch_gen,$1); \
@@ -464,13 +465,12 @@ define dep_autopatch_rebar.erl
 	ResolveHexVsn = fun(Name, Req) ->
 		{ok, _} = application:ensure_all_started(ssl),
 		{ok, _} = application:ensure_all_started(inets),
-		Config0 = r3_hex_core:default_config(),
-		Config = Config0$(HEX_CONFIG),
+		Config = $(hex_config.erl),
 		Pkg = atom_to_binary(Name),
 		ReqBin = list_to_binary(Req),
 		maybe
 			{ok, {200, _, #{releases := Releases}}} ?=
-				r3_hex_repo:get_package(Config, Pkg),
+				hex_repo:get_package(Config, Pkg),
 			{ok, Match} ?= rebar_semver:parse_constraint(ReqBin),
 			AllowPre = rebar_semver:is_prerelease_or_build(ReqBin),
 			Best = lists:foldl(fun(Release, Acc) ->
