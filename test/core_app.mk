@@ -1123,6 +1123,44 @@ core-app-makefile-change: init
 	$t find $(APP) -type f -newer $(APP)/Makefile -not -path "$(APP)/.erlang.mk/*" | sort | diff $(APP)/EXPECT -
 	$t rm $(APP)/EXPECT
 
+core-app-makefile-change-verbose: init
+
+	$i "Bootstrap a new OTP library named $(APP)"
+	$t mkdir $(APP)/
+	$t cp ../erlang.mk $(APP)/
+	$t $(MAKE) -C $(APP) -f erlang.mk bootstrap-lib $v
+
+	$i "Generate .erl files and exclude one from compilation"
+	$t echo "-module(boy)." > $(APP)/src/boy.erl
+	$t echo "-module(girl)." > $(APP)/src/girl.erl
+	$t echo "-module(other)." > $(APP)/src/other.erl
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "ERLC_EXCLUDE = boy\n"}' $(APP)/Makefile
+
+	$i "Build the application"
+	$t $(MAKE) -C $(APP) $v
+
+	$i "Touch the Makefile; check that the ERLC line lists every compiled file"
+	$t $(SLEEP)
+	$t touch $(APP)/Makefile
+	$t $(SLEEP)
+ifeq ($(ERLC_PER_FILE),1)
+	$t $(MAKE) -C $(APP) --no-print-directory V=0 >$(APP)/makefile-change.log 2>&1
+	$t grep -qxF ' ERLC   girl.erl' $(APP)/makefile-change.log
+	$t grep -qxF ' ERLC   other.erl' $(APP)/makefile-change.log
+else
+	$t $(MAKE) -C $(APP) --no-print-directory V=0 >$(APP)/makefile-change.log 2>&1
+	$t grep -qxF ' ERLC   girl.erl other.erl' $(APP)/makefile-change.log
+endif
+	$t ! grep -F boy.erl $(APP)/makefile-change.log
+
+	$i "Touch one file; check that the ERLC line lists only that file"
+	$t $(SLEEP)
+	$t touch $(APP)/src/girl.erl
+	$t $(SLEEP)
+	$t $(MAKE) -C $(APP) --no-print-directory V=0 >$(APP)/one-file.log 2>&1
+	$t grep -qxF ' ERLC   girl.erl' $(APP)/one-file.log
+	$t ! grep -F other.erl $(APP)/one-file.log
+
 core-app-mib: init
 
 	$i "Bootstrap a new OTP library named $(APP)"

@@ -37,7 +37,7 @@ makedep_verbose_2 = set -x;
 makedep_verbose = $(makedep_verbose_$(V))
 
 erlc_verbose_0 = @echo " ERLC  " $(filter-out $(patsubst %,%.erl,$(ERLC_EXCLUDE)),\
-	$(filter %.erl %.core,$(?F)));
+	$(filter %.erl %.core,$(notdir $1)));
 erlc_verbose_2 = set -x;
 erlc_verbose = $(erlc_verbose_$(V))
 
