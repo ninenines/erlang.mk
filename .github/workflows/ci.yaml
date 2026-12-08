@@ -146,19 +146,6 @@ jobs:
         brew install make
         echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
-    - name: Install libsodium (Linux, Elixir)
-      if: matrix.os == 'ubuntu-latest' && matrix.suite == 'core-elixir'
-      run: sudo apt-get -y install libsodium-dev
-
-    - name: Install libsodium (macOS, Elixir)
-      if: matrix.os == 'macos-latest' && matrix.suite == 'core-elixir'
-      run: brew install libsodium
-
-    - name: Install libsodium (Windows, Elixir)
-      if: matrix.os == 'windows-latest' && matrix.suite == 'core-elixir'
-      shell: msys2 {0}
-      run: pacman --noconfirm -S mingw-w64-x86_64-libsodium
-
     - name: Install problem matchers
       run: echo "::add-matcher::.github/matchers/erlang-mk-matchers.json"
 
@@ -209,9 +196,6 @@ jobs:
         ./asdf plugin add elixir
         ./asdf install elixir 1.18.4-otp-27
         ./asdf set elixir 1.18.4-otp-27
-
-    - name: Install libsodium
-      run: sudo apt-get -y install libsodium-dev
 
     - name: Run tests
       run: |
@@ -535,7 +519,7 @@ jobs:
         run: |
           sudo pkg update
           sudo pkg upgrade -y
-          sudo pkg install -y erlang-runtime29 elixir bash ca_root_nss gmake git libsodium perl5 7-zip
+          sudo pkg install -y erlang-runtime29 elixir bash ca_root_nss gmake git perl5 7-zip
 
           git config --global safe.directory '*'
           export PATH=/usr/local/lib/erlang29/bin:$PATH
