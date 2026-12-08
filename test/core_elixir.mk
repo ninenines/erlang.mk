@@ -559,32 +559,29 @@ core-elixir-nif: init
 	$t cp ../erlang.mk $(APP)/
 	$t $(MAKE) -C $(APP) -f erlang.mk bootstrap-lib $v
 
-	$i "Add Libsalty2 to the list of dependencies"
-	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = libsalty2\ndep_libsalty2 = git https://github.com/Ianleeclark/libsalty2.git b11e544\nELIXIR = system\n"}' $(APP)/Makefile
+	$i "Add bcrypt_elixir to the list of dependencies"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = bcrypt_elixir\ndep_bcrypt_elixir = hex 4.0.0\nELIXIR = system\n"}' $(APP)/Makefile
 
 ifdef LEGACY
-	$i "Add Libsalty2 to the applications key in the .app.src file"
-	$t perl -ni.bak -e 'print;if ($$.==7) {print "\t\tlibsalty2,\n"}' $(APP)/src/$(APP).app.src
+	$i "Add bcrypt_elixir to the applications key in the .app.src file"
+	$t perl -ni.bak -e 'print;if ($$.==7) {print "\t\tbcrypt_elixir,\n"}' $(APP)/src/$(APP).app.src
 endif
 
-# libsalty2 adds -I/usr/local/include/sodium. FreeBSD installs sodium.h
-# in /usr/local/include, and Homebrew installs it under $(brew --prefix).
-# CFLAGS must be an environment variable so the Makefile can append its
-# own -I. On Darwin the Makefile also adds "-Wl,-rpath /usr/local/lib":
-# the space makes clang treat /usr/local/lib as an input file, so replace
-# LDFLAGS from the command line, which does not get appended to.
+# bcrypt_elixir's Makefile always names the NIF bcrypt_nif.so. On Windows
+# erlang:load_nif/2 looks for a .dll file, so override the output name.
 	$i "Build the application"
-ifeq ($(PLATFORM),darwin)
-	$t CFLAGS="-I/usr/local/include -I$$(brew --prefix)/include" $(MAKE) -C $(APP) \
-		LDFLAGS="-fPIC -shared -lsodium -lei -L$$(brew --prefix)/lib -Wl,-rpath,$$(brew --prefix)/lib -flat_namespace -undefined suppress" $v
+ifeq ($(PLATFORM),msys2)
+	$t $(MAKE) -C $(APP) LIB_NAME=$(CURDIR)/$(APP)/deps/bcrypt_elixir/priv/bcrypt_nif.dll $v
 else
-	$t CFLAGS=-I/usr/local/include $(MAKE) -C $(APP) $v
+	$t $(MAKE) -C $(APP) $v
 endif
 
-	$i "Check that the application was compiled correctly"
-	$t $(ERL) -pa $(APP)/ebin/ -pa $(APP)/deps/*/ebin -pa $(dir $(shell elixir -e 'IO.puts(:code.lib_dir(:elixir))'))/*/ebin -eval " \
-		{ok, Apps} = application:ensure_all_started('$(APP)'), \
-		true = lists:member(libsalty2, Apps), \
+	$i "Check that the NIF shared library was built"
+	$t test -f $(APP)/deps/bcrypt_elixir/priv/bcrypt_nif$(C_SRC_OUTPUT_SHARED_EXTENSION)
+
+	$i "Check that the NIF loads and generates a salt"
+	$t $(ERL) -pa $(APP)/deps/bcrypt_elixir/ebin -pa $(APP)/deps/*/ebin -pa $(dir $(shell elixir -e 'IO.puts(:code.lib_dir(:elixir))'))/*/ebin -eval " \
+		<<\"$$\", \"2b\", \"$$\", \"04\", \"$$\", _/bits>> = 'Elixir.Bcrypt.Base':gen_salt(4, false), \
 		halt()"
 
 core-elixir-nif-elixir-make: init
