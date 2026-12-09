@@ -43,6 +43,108 @@ define hex_config.erl
 	end
 endef
 
+# The Hex registry is verified with the key lists of the repository.
+# They are fetched once per make invocation, at the first registry access,
+# and checked against the previous copy to refuse a rollback.
+
+HEX_KEYS_DIR ?=
+
+ifndef ERLANG_MK_HEX_RUN
+ERLANG_MK_HEX_RUN := $(shell echo $$$$.`date +%s`)
+export ERLANG_MK_HEX_RUN
+endif
+
+define hex_registry_config.erl
+	(fun() ->
+		HexConfig0 = $(hex_config.erl),
+		HexKeysDir = "$(call core_native_path,$(if $(HEX_KEYS_DIR),$(HEX_KEYS_DIR),$(ERLANG_MK_TMP)/hex/keys))",
+		HexReadKeys = fun() ->
+			case {file:read_file(filename:join(HexKeysDir, "intermediate")),
+					file:read_file(filename:join(HexKeysDir, "signing"))} of
+				{{ok, HexI}, {ok, HexS}} -> #{intermediate => HexI, signing => HexS};
+				_ -> undefined
+			end
+		end,
+		HexRun = list_to_binary(os:getenv("ERLANG_MK_HEX_RUN", "")),
+		HexRunFile = filename:join(HexKeysDir, "run"),
+		HexStored = HexReadKeys(),
+		HexVerify = maps:get(repo_verify, HexConfig0, true) =:= true
+			andalso is_list(maps:get(repo_root_keys, HexConfig0, undefined)),
+		HexFetched = HexRun =/= <<>> andalso HexStored =/= undefined
+			andalso file:read_file(HexRunFile) =:= {ok, HexRun},
+		if
+			not HexVerify ->
+				{ok, HexConfig0};
+			"$(HEX_KEYS_DIR)" =/= "", HexStored =:= undefined ->
+				{error, {hex_keys_dir, HexKeysDir}};
+			"$(HEX_KEYS_DIR)" =/= ""; HexFetched ->
+				{ok, HexConfig0#{repo_key_lists => HexStored}};
+			true ->
+				try hex_repo:update_key_lists(HexConfig0#{repo_key_lists => HexStored}) of
+					{ok, HexKeyLists, HexInfo} ->
+						ok = filelib:ensure_dir(HexRunFile),
+						HexWrite = fun(HexName, HexBin) ->
+							HexTmp = filename:join(HexKeysDir, HexName ++ ".tmp." ++ os:getpid()),
+							ok = file:write_file(HexTmp, HexBin),
+							ok = file:rename(HexTmp, filename:join(HexKeysDir, HexName))
+						end,
+						HexWrite("intermediate", maps:get(intermediate, HexKeyLists)),
+						HexWrite("signing", maps:get(signing, HexKeyLists)),
+						HexWrite("run", HexRun),
+						case HexInfo of
+							#{root_keys_retiring := true} ->
+								io:format(standard_error,
+									"Warning: the Hex root keys of hex_core are being retired. "
+									"Update Erlang.mk.~n", []);
+							_ ->
+								ok
+						end,
+						{ok, HexConfig0#{repo_key_lists => HexKeyLists}};
+					{error, HexReason} ->
+						{error, HexReason}
+				catch error:{bad_root_key, _} ->
+					{error, bad_root_key}
+				end
+		end
+	end)()
+endef
+
+# Returns {ok, Releases}, {status, Status, Errors}, {verify, Reason} or {error, Reason}.
+define hex_get_package.erl
+	fun(HexPkg) ->
+		{ok, _} = application:ensure_all_started(ssl),
+		{ok, _} = application:ensure_all_started(inets),
+		case $(hex_registry_config.erl) of
+			{ok, HexConfig} ->
+				try hex_repo:get_package(HexConfig, HexPkg) of
+					{ok, {200, _, #{releases := HexReleases}}} ->
+						{ok, HexReleases};
+					{ok, {HexStatus, _, HexErrors}} ->
+						{status, HexStatus, HexErrors};
+					{error, HexReason} when HexReason =:= untrusted_signature;
+							HexReason =:= untrusted_freshness;
+							element(1, HexReason) =:= freshness_expired ->
+						{verify, HexReason};
+					{error, HexReason} ->
+						{error, HexReason}
+				catch error:{bad_root_key, _} ->
+					{verify, bad_root_key}
+				end;
+			{error, HexReason} ->
+				{verify, HexReason}
+		end
+	end
+endef
+
+define hex_verify_error.erl
+	fun(HexSeverity, HexPkg, HexReason) ->
+		io:format(standard_error,
+			"~s: could not verify the Hex registry for ~s: ~0p.~n"
+			"Set HEX_CONFIG = #{repo_verify => false} to skip the verification at your own risk.~n",
+			[HexSeverity, HexPkg, HexReason])
+	end
+endef
+
 # External "early" plugins (see core/plugins.mk for regular plugins).
 # They both use the core_dep_plugin macro.
 
@@ -301,6 +403,7 @@ define dep_autopatch_for_rebar3
 	$(call erlang,$(call dep_autopatch_appsrc.erl,$1)); \
 	if [ -f $(DEPS_DIR)/$1/rebar -o -f $(DEPS_DIR)/$1/rebar.config -o -f $(DEPS_DIR)/$1/rebar.config.script -o -f $(DEPS_DIR)/$1/rebar.lock ]; then \
 		$(call dep_autopatch_fetch_rebar); \
+		$(if $(filter-out hex_core,$1),$(MAKE) --no-print-directory $(ERLANG_MK_TMP)/dep_built/hex_core;) \
 		$(call dep_autopatch_rebar,$1); \
 	else \
 		$(call dep_autopatch_gen,$1); \
@@ -462,15 +565,10 @@ define dep_autopatch_rebar.erl
 		end
 	end,
 	ResolveHexVsn = fun(Name, Req) ->
-		{ok, _} = application:ensure_all_started(ssl),
-		{ok, _} = application:ensure_all_started(inets),
-		Config0 = r3_hex_core:default_config(),
-		Config = Config0$(HEX_CONFIG),
 		Pkg = atom_to_binary(Name),
 		ReqBin = list_to_binary(Req),
 		maybe
-			{ok, {200, _, #{releases := Releases}}} ?=
-				r3_hex_repo:get_package(Config, Pkg),
+			{ok, Releases} ?= ($(hex_get_package.erl))(Pkg),
 			{ok, Match} ?= rebar_semver:parse_constraint(ReqBin),
 			AllowPre = rebar_semver:is_prerelease_or_build(ReqBin),
 			Best = lists:foldl(fun(Release, Acc) ->
@@ -502,6 +600,9 @@ define dep_autopatch_rebar.erl
 				io:format(standard_error,
 					"No Hex release of ~p matches ~p~n", [Name, Req]),
 				halt(93);
+			{verify, Reason} ->
+				($(hex_verify_error.erl))("Error", Pkg, Reason),
+				halt(94);
 			Other ->
 				io:format(standard_error,
 					"Failed to get Hex package ~p: ~p~n", [Name, Other]),
@@ -1015,11 +1116,8 @@ define hex_check_tarball.erl
 			end,
 			case <<"$5">> of
 				<<>> ->
-					{ok, _} = application:ensure_all_started(ssl),
-					{ok, _} = application:ensure_all_started(inets),
-					Config = $(hex_config.erl),
-					LockSum = case hex_repo:get_package(Config, Pkg) of
-						{ok, {200, _, #{releases := Releases}}} ->
+					LockSum = case ($(hex_get_package.erl))(Pkg) of
+						{ok, Releases} ->
 							case [R || R <- Releases, maps:get(version, R) =:= <<"$(strip $2)">>] of
 								[Release] ->
 									case maps:get(outer_checksum, Release, <<>>) of
@@ -1047,8 +1145,11 @@ define hex_check_tarball.erl
 										[Pkg, <<"$(strip $2)">>]),
 									halt(103)
 							end;
-						{ok, {Status, _, Errors}} ->
+						{status, Status, Errors} ->
 							io:format(standard_error, "Error ~b: ~0p~n", [Status, Errors]),
+							halt(103);
+						{verify, Reason} ->
+							($(hex_verify_error.erl))("Error", Pkg, Reason),
 							halt(103);
 						Error ->
 							io:format(standard_error, "Error: ~0p~n", [Error]),
@@ -1069,12 +1170,14 @@ define hex_check_tarball.erl
 				Sum ->
 					try
 						true = "$7" =/= "cached",
-						{ok, _} = application:ensure_all_started(ssl),
-						{ok, _} = application:ensure_all_started(inets),
-						Config = $(hex_config.erl),
-						{ok, {200, _, #{releases := Releases}}} =
-							hex_repo:get_package(Config, Pkg),
-						WarnNewer(Releases, <<"$(strip $2)">>)
+						case ($(hex_get_package.erl))(Pkg) of
+							{ok, Releases} ->
+								WarnNewer(Releases, <<"$(strip $2)">>);
+							{verify, Reason} ->
+								($(hex_verify_error.erl))("Warning", Pkg, Reason);
+							_ ->
+								ok
+						end
 					catch _:_ ->
 						ok
 					end,
@@ -1210,7 +1313,7 @@ $(ERLANG_MK_TMP)/dep_built/hex_core: | $(ERLANG_MK_TMP)
 	$(verbose) $(call maybe_flock,$(ERLANG_MK_TMP)/hex_core.lock,\
 		if [ ! -e $(ERLANG_MK_TMP)/dep_built/hex_core ]; then \
 			$(MAKE) $(DEPS_DIR)/hex_core; \
-			$(MAKE) -C $(DEPS_DIR)/hex_core IS_DEP=1; \
+			$(MAKE) -C $(DEPS_DIR)/hex_core IS_DEP=1 DEPS= BUILD_DEPS= ALL_APPS_DIRS=; \
 			mkdir -p $(ERLANG_MK_TMP)/dep_built; \
 			touch $(ERLANG_MK_TMP)/dep_built/hex_core; \
 		fi)
