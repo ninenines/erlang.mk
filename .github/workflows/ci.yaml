@@ -329,6 +329,7 @@ jobs:
           mingw-w64-x86_64-gcc
           gnu-netcat
           diffutils
+          perl
 
     - name: Install GNU Make (macOS)
       if: matrix.os == 'macos-latest'
@@ -407,6 +408,7 @@ jobs:
           mingw-w64-x86_64-gcc
           gnu-netcat
           diffutils
+          perl
 
     - name: Install GNU Make (macOS)
       if: matrix.os == 'macos-latest'
