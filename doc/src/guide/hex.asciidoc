@@ -221,3 +221,62 @@ define HEX_CONFIG
 #{api_url => <<"https://hex.example/api">>}
 endef
 ----
+
+[[hex_verify]]
+=== Verifying the Hex registry
+
+When fetching a `hex` dependency, or resolving a Hex
+requirement found in a `rebar.config` or a `mix.exs`,
+Erlang.mk reads the package from the Hex registry. The
+registry is verified with the Hex.pm root keys that come
+with hex_core.
+
+The root keys sign the key lists of the repository,
+`keys/intermediate` and `keys/signing`. Erlang.mk fetches
+them once per `make` invocation, the first time it reads
+the registry, and stores them in
+`$(ERLANG_MK_TMP)/hex/keys/`. The previous copy is kept and
+compared with the new one: key lists with a lower version,
+or with the same version and a different content, are
+refused.
+
+A verification error stops the fetch, unless the dependency
+is locked in `lock.mk`. The registry is then only read to
+look for newer releases, and the error is a warning.
+
+The verification requires that:
+
+* the clock of the system is correct, as the key lists and
+  the registry responses expire;
+* a mirror or a proxy of the Hex repository, set with
+  `repo_url` in `HEX_CONFIG`, serves `keys/intermediate` and
+  `keys/signing` and passes the `x-hex-freshness` response
+  header through.
+
+`HEX_KEYS_DIR` can be set to a directory that contains the
+files `intermediate` and `signing`, for example a copy of
+`$(ERLANG_MK_TMP)/hex/keys/` made by an earlier build. The
+path must be absolute. Erlang.mk then uses these key lists
+as they are and never fetches them. This is meant for CI
+jobs that share the key lists. They are still verified and
+must be replaced before they expire.
+
+[source,bash]
+----
+$ make HEX_KEYS_DIR=/path/to/keys
+----
+
+When switching to a repository with other root keys, remove
+`$(ERLANG_MK_TMP)/hex/keys/` first.
+
+The verification can be disabled with `HEX_CONFIG`. This
+is not recommended: the registry, including the tarball
+checksums recorded in `lock.mk`, is then trusted without
+verification.
+
+[source,make]
+----
+define HEX_CONFIG
+#{repo_verify => false}
+endef
+----

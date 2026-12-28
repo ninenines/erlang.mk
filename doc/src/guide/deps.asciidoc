@@ -183,6 +183,9 @@ you can provide it after the version:
 [source,make]
 dep_uuid = hex 1.7.5 uuid_erl
 
+Erlang.mk verifies the Hex registry before using it. See
+xref:hex_verify[Verifying the Hex registry] for the details.
+
 ==== Custom fetch methods
 
 If none of the existing methods fit your use, you can simply

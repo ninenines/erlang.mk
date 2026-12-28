@@ -25,18 +25,13 @@ elixirc_verbose = $(elixirc_verbose_$(V))
 
 define hex_version_resolver.erl
 	HexVersionResolve = fun(Name, Req) ->
-		application:ensure_all_started(ssl),
-		application:ensure_all_started(inets),
-		Config = $(hex_config.erl),
 		Ver = list_to_atom("Elixir.Version"),
 		Match = list_to_atom("match?"),
 		Compare = list_to_atom("compare"),
 		ParseReq = list_to_atom("parse_requirement!"),
 		ParseVer = list_to_atom("parse!"),
 		maybe
-			{ok, {200, _, Package}} ?=
-				hex_repo:get_package(Config, atom_to_binary(Name)),
-			#{releases := List} = Package,
+			{ok, List} ?= ($(hex_get_package.erl))(atom_to_binary(Name)),
 			ParsedReq = Ver:ParseReq(Req),
 			AllowPre = lists:any(fun
 				({_, _, _, Pre, Build}) ->
@@ -66,8 +61,10 @@ define hex_version_resolver.erl
 			end, none, List),
 			{ok, Vsn} ?= Best
 		else
-			{ok, {Status, _, Errors}} ->
+			{status, Status, Errors} ->
 				{error, Status, Errors};
+			{verify, Reason} ->
+				{verify, Reason};
 			{error, Reason} ->
 				{error, Reason};
 			none ->
@@ -81,6 +78,9 @@ define hex_version_resolver.erl
 			{error, Status, Errors} ->
 				io:format(standard_error, "Error ~b: ~0p~n", [Status, Errors]),
 				halt(77);
+			{verify, Reason} ->
+				($(hex_verify_error.erl))("Error", atom_to_binary(Name), Reason),
+				halt(95);
 			{error, Reason} ->
 				io:format(standard_error, "Error: ~0p~n", [Reason]),
 				halt(95)

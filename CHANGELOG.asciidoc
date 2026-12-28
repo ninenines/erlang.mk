@@ -60,3 +60,22 @@
             rewritten to `https://github.com` before the fetch.
             Set `ALLOW_INSECURE_DEP_ORIGINS=1` to allow other
             cleartext origins.
+
+2026/12/08: The Hex registry is now verified with the Hex.pm
+            root keys of hex_core 0.22.0 and the key lists
+            of the repository, which Erlang.mk fetches once
+            per make invocation and stores in
+            `$(ERLANG_MK_TMP)/hex/keys/`. After upgrading,
+            run `make distclean` or remove `$(DEPS_DIR)/hex_core`
+            so that hex_core gets updated. If `lock.mk` records
+            `hex_core`, remove its lines as well. A mirror
+            or a proxy of the Hex repository must serve
+            `keys/intermediate` and `keys/signing` and pass
+            the `x-hex-freshness` response header through.
+            The system clock must be correct. The new
+            `HEX_KEYS_DIR` variable points to key lists to use
+            as they are, for example in CI. The verification
+            can be disabled with
+            `HEX_CONFIG = #{repo_verify => false}`, at your
+            own risk. Hex requirements in `rebar.config` files
+            are now resolved with hex_core instead of rebar3.

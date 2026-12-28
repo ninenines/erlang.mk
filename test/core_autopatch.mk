@@ -192,6 +192,37 @@ ifneq ($(PLATFORM),msys2)
 	$t test -f $(APP)/deps/erlsha2/priv/erlsha2_nif.so
 endif
 
+core-autopatch-rebar-apps: init
+
+	$i "Bootstrap a new OTP library named $(APP)"
+	$t mkdir $(APP)/
+	$t cp ../erlang.mk $(APP)/
+	$t $(MAKE) -C $(APP) -f erlang.mk bootstrap-lib $v
+
+	$i "Create a new library my_app"
+	$t $(MAKE) -C $(APP) new-lib in=my_app $v
+
+	$i "Add Cowlib to the list of dependencies for my_app and record when DEPS is overridden"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = cowlib\ndep_cowlib_commit = 2.13.0\nifneq (\$$(origin DEPS),file)\n\$$(shell touch ../../deps-overridden)\nendif\n"}' $(APP)/apps/my_app/Makefile
+
+	$i "Bootstrap application my_dep inside $(APP) that uses rebar"
+	$t mkdir $(APP)/my_dep
+	$t cp ../erlang.mk $(APP)/my_dep/
+	$t $(MAKE) -C $(APP)/my_dep/ -f erlang.mk bootstrap-lib LEGACY=1 $v
+	$t rm $(APP)/my_dep/erlang.mk $(APP)/my_dep/Makefile
+	$t echo '{deps, []}.' > $(APP)/my_dep/rebar.config
+
+	$i "Add my_dep to the list of dependencies"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = my_dep\ndep_my_dep = cp $(CURDIR)/$(APP)/my_dep/\n"}' $(APP)/Makefile
+
+	$i "Build the application"
+	$t $(MAKE) -C $(APP) $v
+
+	$i "Check that my_app was always built with its own dependencies"
+	$t test -f $(APP)/deps/cowlib/ebin/cowlib.app
+	$t test -f $(APP)/apps/my_app/ebin/my_app.app
+	$t test ! -e $(APP)/deps-overridden
+
 core-autopatch-rebar-erl-first-files: init
 
 	$i "Bootstrap a new OTP library named $(APP)"

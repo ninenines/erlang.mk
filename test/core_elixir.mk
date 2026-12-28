@@ -478,7 +478,7 @@ core-elixir-mix-hex-error: init
 	$t $(MAKE) -C $(APP) V=0 >$(APP)/hex-missing.log 2>&1 || true
 	$t grep -q 'Error 404:' $(APP)/hex-missing.log
 
-	$i "Point the same dependency at a real package with options and a bad Hex public key"
+	$i "Point the same dependency at a real package with options and a bad Hex root key"
 	$t rm -rf $(APP)/deps/my_dep
 	$t printf '%s\n' \
 		'defmodule MyDep.MixProject do' \
@@ -491,11 +491,11 @@ core-elixir-mix-hex-error: init
 		'    ]' \
 		'  end' \
 		'end' > $(APP)/my_dep/mix.exs
-	$t perl -ni.bak -e 'print;if ($$.==1) {print "define HEX_CONFIG\n#{repo_public_key => <<\"bad\">>}\nendef\n"}' $(APP)/Makefile
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "define HEX_CONFIG\n#{repo_root_keys => [<<\"bad\">>]}\nendef\n"}' $(APP)/Makefile
 
-	$i "Check that a bad Hex public key is reported"
+	$i "Check that a bad Hex root key is reported"
 	$t $(MAKE) -C $(APP) V=0 >$(APP)/hex-bad-key.log 2>&1 || true
-	$t grep -q 'Error: bad_key' $(APP)/hex-bad-key.log
+	$t grep -q 'Error: could not verify the Hex registry for jason: bad_root_key.' $(APP)/hex-bad-key.log
 
 core-elixir-mix-hex-nomatch: init
 

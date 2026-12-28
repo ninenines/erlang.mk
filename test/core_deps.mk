@@ -2438,3 +2438,252 @@ core-deps-test-deps-uptodate: init
 
 	$i "Check that an existing test dependency is not reported as up to date"
 	$t ! grep -q 'is up to date' $(APP)/uptodate.log
+
+# Registry verification with the key lists of a local Hex repository.
+# The repository serves the packages hexkeys_a and hexkeys_b, versions
+# 1.0.0 and 1.1.0. Variants of the key lists are in hexrepo/lists/.
+
+define hex_keys_repo
+	$i "Bootstrap a new OTP library named $(APP)"
+	$t mkdir $(APP)/
+	$t cp ../erlang.mk $(APP)/
+	$t $(MAKE) -C $(APP) -f erlang.mk bootstrap-lib $v
+
+	$i "Build hex_core"
+	$t $(MAKE) -C $(APP) $(CURDIR)/$(APP)/.erlang.mk/dep_built/hex_core $v
+
+	$i "Start a local Hex repository serving the v1 key lists"
+	$t erlc -o $(APP)/ hex_repo_server.erl
+	$t $(ERL) -pa $(APP)/deps/hex_core/ebin/ $(APP)/ -eval 'ok = hex_repo_server:gen("$(APP)/hexrepo"), halt()'
+	$t cp $(APP)/hexrepo/lists/v1/* $(APP)/hexrepo/www/keys/
+	$t $(ERL) -pa $(APP)/ -eval 'hex_repo_server:start("$(APP)/hexrepo")' >$(APP)/hexrepo.log 2>&1 &
+	$t $(call wait_for_success,test -f $(APP)/hexrepo/port)
+
+	$i "Use the local Hex repository and its root keys"
+	$t cat $(APP)/hexrepo/hex_config.mk $(APP)/Makefile > $(APP)/Makefile.new
+	$t mv $(APP)/Makefile.new $(APP)/Makefile
+endef
+
+define hex_keys_repo_stop
+	$i "Stop the local Hex repository"
+	$t curl -sf -o /dev/null http://127.0.0.1:`cat $(APP)/hexrepo/port`/stop || true
+endef
+
+hex_keys_count = `grep -c '^/keys/$1$$' $(APP)/hexrepo/requests.log`
+
+core-deps-hex-keys: init
+
+	$(hex_keys_repo)
+
+	$i "Add hexkeys_a and a local dependency requiring hexkeys_b ~> 1.0 through rebar.config"
+	$t mkdir -p $(APP)/my_dep/src
+	$t printf '%s\n' '{application, my_dep, [{vsn, "0.1.0"}, {modules, []}, {applications, [kernel, stdlib]}]}.' > $(APP)/my_dep/src/my_dep.app.src
+	$t printf '%s\n' '{deps, [{hexkeys_b, "~> 1.0"}]}.' > $(APP)/my_dep/rebar.config
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = my_dep hexkeys_a hexkeys_b\ndep_my_dep = cp $(CURDIR)/$(APP)/my_dep/\ndep_hexkeys_a = hex 1.0.0\ndep_hexkeys_b = hex 1.1.0\n"}' $(APP)/Makefile
+
+	$i "Fetch the dependencies"
+	$t $(MAKE) -C $(APP) fetch-deps $v
+
+	$i "Check that the dependencies were fetched and the requirement resolved"
+	$t test -d $(APP)/deps/hexkeys_a
+	$t test -d $(APP)/deps/hexkeys_b
+	$t grep -qx 'dep_hexkeys_b = hex 1.1.0 hexkeys_b' $(APP)/deps/my_dep/Makefile
+
+	$i "Check that the key lists were fetched once and stored"
+	$t test $(call hex_keys_count,intermediate) -eq 1
+	$t test $(call hex_keys_count,signing) -eq 1
+	$t cmp $(APP)/hexrepo/lists/v1/intermediate $(APP)/.erlang.mk/hex/keys/intermediate
+	$t cmp $(APP)/hexrepo/lists/v1/signing $(APP)/.erlang.mk/hex/keys/signing
+	$t test ! -e $(APP)/.erlang.mk/hex/keys/intermediate.tmp.*
+
+	$i "Serve the v2 key lists and fetch hexkeys_a again"
+	$t cp $(APP)/hexrepo/lists/v2/* $(APP)/hexrepo/www/keys/
+	$t rm -rf $(APP)/deps/hexkeys_a $(APP)/lock.mk
+	$t $(MAKE) -C $(APP) fetch-deps $v
+
+	$i "Check that the key lists were fetched again and updated"
+	$t test -d $(APP)/deps/hexkeys_a
+	$t test $(call hex_keys_count,signing) -eq 2
+	$t cmp $(APP)/hexrepo/lists/v2/intermediate $(APP)/.erlang.mk/hex/keys/intermediate
+	$t cmp $(APP)/hexrepo/lists/v2/signing $(APP)/.erlang.mk/hex/keys/signing
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-bad-root-key: init
+
+	$(hex_keys_repo)
+
+	$i "Add hexkeys_a to the list of dependencies"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+
+	$i "Check that an invalid root key is reported"
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps 'HEX_TEST_ROOT_KEYS=[<<"bad">>]' V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: bad_root_key.' $(APP)/fetch.log
+	$t grep -q 'Set HEX_CONFIG = #{repo_verify => false} to skip the verification at your own risk.' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-conflict: init
+
+	$(hex_keys_repo)
+
+	$i "Fetch hexkeys_a with the v2 key lists"
+	$t cp $(APP)/hexrepo/lists/v2/* $(APP)/hexrepo/www/keys/
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t $(MAKE) -C $(APP) fetch-deps $v
+
+	$i "Serve different v2 key lists"
+	$t cp $(APP)/hexrepo/lists/v2-conflict/* $(APP)/hexrepo/www/keys/
+	$t rm -rf $(APP)/deps/hexkeys_a $(APP)/lock.mk
+
+	$i "Check that the conflict is reported and the stored key lists kept"
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: key_list_conflict.' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+	$t ! grep -q hexkeys_a $(APP)/lock.mk
+	$t cmp $(APP)/hexrepo/lists/v2/intermediate $(APP)/.erlang.mk/hex/keys/intermediate
+	$t cmp $(APP)/hexrepo/lists/v2/signing $(APP)/.erlang.mk/hex/keys/signing
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-dir: init
+
+	$(hex_keys_repo)
+
+	$i "Put the v1 key lists in a directory and stop serving them"
+	$t mkdir $(APP)/keys/ $(APP)/empty/
+	$t cp $(APP)/hexrepo/lists/v1/* $(APP)/keys/
+	$t rm $(APP)/hexrepo/www/keys/*
+
+	$i "Fetch hexkeys_a with HEX_KEYS_DIR"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t $(MAKE) -C $(APP) fetch-deps HEX_KEYS_DIR=$(CURDIR)/$(APP)/keys $v
+
+	$i "Check that the key lists were used as-is"
+	$t test -d $(APP)/deps/hexkeys_a
+	$t ! grep -q '^/keys/' $(APP)/hexrepo/requests.log
+	$t test ! -e $(APP)/.erlang.mk/hex/keys
+	$t test ! -e $(APP)/keys/run
+
+	$i "Check that an empty HEX_KEYS_DIR is reported"
+	$t rm -rf $(APP)/deps/hexkeys_a $(APP)/lock.mk
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps HEX_KEYS_DIR=$(CURDIR)/$(APP)/empty V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: {hex_keys_dir,' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-expired: init
+
+	$(hex_keys_repo)
+
+	$i "Serve expired key lists"
+	$t cp $(APP)/hexrepo/lists/expired/* $(APP)/hexrepo/www/keys/
+
+	$i "Check that the expired key lists are reported"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: {key_list_expired,' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+	$t test ! -e $(APP)/.erlang.mk/hex/keys/intermediate
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-freshness: init
+
+	$(hex_keys_repo)
+
+	$i "Serve hexkeys_a without its freshness header"
+	$t rm $(APP)/hexrepo/www/packages/hexkeys_a.headers
+
+	$i "Check that the missing freshness is reported"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: untrusted_freshness.' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+	$t ! grep -q hexkeys_a $(APP)/lock.mk
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-hexpm: init
+
+	$i "Bootstrap a new OTP library named $(APP)"
+	$t mkdir $(APP)/
+	$t cp ../erlang.mk $(APP)/
+	$t $(MAKE) -C $(APP) -f erlang.mk bootstrap-lib $v
+
+	$i "Add Cowlib 2.12.1 and a local dependency requiring jsx >= 3.0.0 through rebar.config"
+	$t mkdir -p $(APP)/my_dep/src
+	$t printf '%s\n' '{application, my_dep, [{vsn, "0.1.0"}, {modules, []}, {applications, [kernel, stdlib]}]}.' > $(APP)/my_dep/src/my_dep.app.src
+	$t printf '%s\n' '{deps, [{jsx, ">= 3.0.0"}]}.' > $(APP)/my_dep/rebar.config
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = cowlib my_dep\ndep_cowlib = hex 2.12.1\ndep_my_dep = cp $(CURDIR)/$(APP)/my_dep/\n"}' $(APP)/Makefile
+
+	$i "Fetch the dependencies from Hex.pm"
+	$t $(MAKE) -C $(APP) fetch-deps $v
+
+	$i "Check that the dependencies were fetched with the Hex.pm key lists"
+	$t test -d $(APP)/deps/cowlib
+	$t test -d $(APP)/deps/jsx
+	$t grep -q '^dep_jsx = hex 3\.' $(APP)/deps/my_dep/Makefile
+	$t test -s $(APP)/.erlang.mk/hex/keys/intermediate
+	$t test -s $(APP)/.erlang.mk/hex/keys/signing
+
+core-deps-hex-keys-locked: init
+
+	$(hex_keys_repo)
+
+	$i "Fetch hexkeys_a and lock it"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t $(MAKE) -C $(APP) lock $v
+
+	$i "Stop serving the key lists"
+	$t rm $(APP)/hexrepo/www/keys/*
+	$t rm -rf $(APP)/deps/hexkeys_a $(CACHE_DIR)/hex/hexkeys_a-1.0.0.tar $(APP)/.erlang.mk/hex/hexkeys_a.tar
+
+	$i "Check that the locked fetch only warns"
+	$t $(MAKE) -C $(APP) --no-print-directory fetch-deps V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Warning: could not verify the Hex registry for hexkeys_a: key_list_unavailable.' $(APP)/fetch.log
+	$t test -d $(APP)/deps/hexkeys_a
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-no-verify: init
+
+	$(hex_keys_repo)
+
+	$i "Stop serving the key lists and the freshness headers"
+	$t rm $(APP)/hexrepo/www/keys/* $(APP)/hexrepo/www/packages/*.headers
+
+	$i "Fetch hexkeys_a without verification"
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t $(MAKE) -C $(APP) fetch-deps HEX_TEST_VERIFY=false $v
+
+	$i "Check that the key lists were not requested"
+	$t test -d $(APP)/deps/hexkeys_a
+	$t ! grep -q '^/keys/' $(APP)/hexrepo/requests.log
+
+	$(hex_keys_repo_stop)
+
+core-deps-hex-keys-rollback: init
+
+	$(hex_keys_repo)
+
+	$i "Fetch hexkeys_a with the v2 key lists"
+	$t cp $(APP)/hexrepo/lists/v2/* $(APP)/hexrepo/www/keys/
+	$t perl -ni.bak -e 'print;if ($$.==1) {print "DEPS = hexkeys_a\ndep_hexkeys_a = hex 1.0.0\n"}' $(APP)/Makefile
+	$t $(MAKE) -C $(APP) fetch-deps $v
+
+	$i "Serve the v1 key lists"
+	$t cp $(APP)/hexrepo/lists/v1/* $(APP)/hexrepo/www/keys/
+	$t rm -rf $(APP)/deps/hexkeys_a $(APP)/lock.mk
+
+	$i "Check that the rollback is reported and the stored key lists kept"
+	$t ! $(MAKE) -C $(APP) --no-print-directory fetch-deps V=0 >$(APP)/fetch.log 2>&1
+	$t grep -q 'Error: could not verify the Hex registry for hexkeys_a: key_list_rollback.' $(APP)/fetch.log
+	$t test ! -e $(APP)/deps/hexkeys_a
+	$t ! grep -q hexkeys_a $(APP)/lock.mk
+	$t cmp $(APP)/hexrepo/lists/v2/intermediate $(APP)/.erlang.mk/hex/keys/intermediate
+	$t cmp $(APP)/hexrepo/lists/v2/signing $(APP)/.erlang.mk/hex/keys/signing
+
+	$(hex_keys_repo_stop)
