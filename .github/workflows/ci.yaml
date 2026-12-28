@@ -133,7 +133,7 @@ jobs:
           git
           make
           mingw-w64-x86_64-gcc
-          gnu-netcat
+          openbsd-netcat
           diffutils
           curl
           perl
@@ -247,7 +247,7 @@ jobs:
           git
           make
           mingw-w64-x86_64-gcc
-          gnu-netcat
+          openbsd-netcat
           diffutils
 
     - name: Setup local Hexpm
@@ -327,7 +327,7 @@ jobs:
           git
           make
           mingw-w64-x86_64-gcc
-          gnu-netcat
+          openbsd-netcat
           diffutils
           perl
 
@@ -406,7 +406,7 @@ jobs:
           git
           make
           mingw-w64-x86_64-gcc
-          gnu-netcat
+          openbsd-netcat
           diffutils
           perl
 
